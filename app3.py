@@ -48,11 +48,11 @@ def sjis_zfill_ljust(string, length):
 
 
 # =====================================================================
-# 📤 タブ1：引き落としデータ作成（書き出し）【千葉銀行成功事例完全一致版】
+# 📤 タブ1：引き落としデータ作成（書き出し）【千葉銀行ヘッダー整形・トレーラ120B調整版】
 # =====================================================================
 with tab1:
     st.subheader("📤 引き落とし用ファイル（全銀協形式）作成")
-    st.markdown("依頼エクセルから全銀協規格フォーマットの引き落としデータを生成します。（千葉銀行の成功事例フォーマットに完全準拠）")
+    st.markdown("依頼エクセルから全銀協規格フォーマットの引き落としデータを生成します。")
     target_bank = st.radio("提出先", ["千葉銀行", "京葉銀行"], key="tab1_bank_radio")
     target_date = st.date_input("振込指定日", key="tab1_target_date")
     month_day = target_date.strftime("%m%d")
@@ -153,6 +153,7 @@ with tab1:
                     
                     data_lines.append(encoded_line.decode('cp932', errors='ignore'))
                 
+                # 1行目（ヘッダーレコード）：京葉銀行と同じ項目分割形式で組み立て
                 if target_bank == "京葉銀行":
                     h_code = "1"
                     h_data_type = "911"
@@ -177,7 +178,28 @@ with tab1:
                         h_space_mid2 + h_account_type + h_account_num + h_space2
                     )
                 else:
-                    header_str = f"19100000060922{sjis_ljust('ｼﾔ)ﾁﾊﾞﾆｼﾎｳｼﾞﾝｶｲ', 30)}{' ' * 19}{month_day}0134{sjis_ljust('ﾁﾊﾞ', 10)}{' ' * 12}002{sjis_ljust('ﾏｸﾊﾘ', 10)}{' ' * 12}11122028                 "
+                    h_code = "1"
+                    h_data_type = "91"
+                    h_client_code = sjis_zfill("0000060922", 10)
+                    h_client_name = sjis_ljust("ｼﾔ)ﾁﾊﾞﾆｼﾎｳｼﾞﾝｶｲ", 30)
+                    h_space1 = " " * 19
+                    h_date = sjis_zfill(month_day, 4)
+                    h_bank_code = sjis_zfill("0134", 4)
+                    h_bank_name = sjis_ljust("ﾁﾊﾞ", 10)
+                    h_space_mid = " " * 12
+                    h_branch_code = sjis_zfill("002", 3)
+                    h_branch_name = sjis_ljust("ﾏｸﾊﾘ", 10)
+                    h_space_mid2 = " " * 12
+                    h_account_type = sjis_zfill("1", 1)
+                    h_account_num = sjis_zfill("1122028", 7)
+                    h_space2 = " " * 17
+                    
+                    header_str = (
+                        h_code + h_data_type + h_client_code + h_client_name +
+                        h_space1 + h_date + h_bank_code + h_bank_name +
+                        h_space_mid + h_branch_code + h_branch_name +
+                        h_space_mid2 + h_account_type + h_account_num + h_space2
+                    )
 
                 enc_header = header_str.encode('cp932', errors='ignore')
                 if len(enc_header) > 120:
@@ -186,7 +208,17 @@ with tab1:
                     enc_header = enc_header + b' ' * (120 - len(enc_header))
                 header = enc_header.decode('cp932', errors='ignore')
 
-                footer_raw = f"8{str(record_count).zfill(5)}{str(total_amount).zfill(12)}{str(total_amount).zfill(12)}{'0' * 21}{str(record_count).zfill(5)}{str(total_amount).zfill(12)}{'0' * 5}"
+                # トレーラレコード（先頭 '8'）：1バイト不足分（'0' * 6）を調整して120バイトに揃える
+                footer_raw = (
+                    f"8"
+                    f"{str(record_count).zfill(5)}"
+                    f"{str(total_amount).zfill(12)}"
+                    f"{str(total_amount).zfill(12)}"
+                    f"{'0' * 21}"
+                    f"{str(record_count).zfill(5)}"
+                    f"{str(total_amount).zfill(12)}"
+                    f"{'0' * 6}"
+                )
                 enc_footer = footer_raw.encode('cp932', errors='ignore')
                 if len(enc_footer) > 120:
                     enc_footer = enc_footer[:120]
@@ -212,7 +244,7 @@ with tab1:
 # =====================================================================
 with tab2:
     st.subheader("📥 入金データ読み込み・変換")
-    st.markdown("入金データを読み込み、結果区分や入金額を追加して変換します。（")
+    st.markdown("入金データを読み込み、結果区分や入金額を追加して変換します。")
     
     col1, col2 = st.columns(2)
     with col1:
@@ -223,7 +255,6 @@ with tab2:
 
     uploaded_file = st.file_uploader("入金データファイルをアップロードしてください（千葉銀行: .csv / 京葉銀行: .dat, .txt）", type=["csv", "txt", "dat"], key="tab2_uploader")
     
-    # 🌟 京葉銀行用の結果区分マッピング（訂正版）
     keiyo_result_mapping = {
         "0": "入金",
         "1": "資金不足",
@@ -234,7 +265,6 @@ with tab2:
         "9": "その他"
     }
 
-    # 千葉銀行用の結果区分マッピング
     chiba_result_mapping = {
         "0": "入金", "1": "残保無", "2": "口座無", "3": "預金者都合",
         "4": "振替依頼書無", "8": "委託者都合", "9": "その他"
@@ -242,10 +272,10 @@ with tab2:
 
     if uploaded_file:
         try:
+            raw_bytes = uploaded_file.read()
             try:
-                raw_bytes = uploaded_file.read()
                 raw = raw_bytes.decode("cp932", errors="ignore")
-            except:
+            except Exception:
                 raw = raw_bytes.decode("utf-8", errors="ignore")
                 
             lines = raw.splitlines()
@@ -256,27 +286,16 @@ with tab2:
                 if not line.strip().startswith("2"):  
                     continue
                 
-                # -------------------------------------------------------------
-                # 📌 【京葉銀行】 全銀協固定長フォーマット（.dat）の処理
-                # -------------------------------------------------------------
                 if bank == "京葉銀行":
                     b_line = line.encode("cp932", errors="ignore")
                     if len(b_line) < 120:  
                         continue
                     try:
                         seikyu_amt = int(b_line[80:90].decode("cp932", errors="ignore").strip())
-                        
-                        # 🌟 112桁目（Pythonインデックス 111:112）を切り出して結果区分とする
                         last_digit = b_line[111:112].decode("cp932", errors="ignore").strip()
                         result_text = keiyo_result_mapping.get(last_digit, "その他")
-                        
-                        # 🌟 区分が0以外のときは入金額を0にする
                         nyukin_amt = seikyu_amt if last_digit == "0" else 0
-                        
-                        # 🌟 95〜104文字目（Pythonインデックス 94:104）から入金番号を切り出す
                         raw_nyukin_part = b_line[94:104].decode("cp932", errors="ignore").strip()
-                        
-                        # 整数化して先頭の0をカットする
                         nyukin_val = int(pd.to_numeric(pd.Series([raw_nyukin_part]), errors='coerce').fillna(0).iloc[0])
                         seiri_num = str(nyukin_val)
                         
@@ -297,10 +316,6 @@ with tab2:
                         parsed.append(row)
                     except Exception:
                         continue
-                
-                # -------------------------------------------------------------
-                # 📌 【千葉銀行】 CSV形式の戻りデータの処理
-                # -------------------------------------------------------------
                 else:
                     cols = [c.strip() for c in line.split(",")]
                     if len(cols) < 12:
@@ -436,7 +451,7 @@ with tab3:
                 st.download_button(
                     label="📥 CSVをダウンロード (Shift-JIS/cp932推奨)",
                     data=csv_bytes_sjis, file_name="cns_converted_sjis.csv",
-                    mime="text/css", key="tab3_dl_sjis"
+                    mime="text/csv", key="tab3_dl_sjis"
                 )
             with c3_dl_col2:
                 st.download_button(
@@ -531,7 +546,7 @@ with tab4:
                             target_df["処理日時"] = parsed_dates.dt.strftime("%Y/%m/%d").fillna(target_df["処理日時"])
                         
                         for col_name in target_df.columns:
-                            if "収納日付" in col_name or "収納日" in col_name or col_name == target_df.columns[8] if len(target_df.columns) > 8 else False:
+                            if "収納日付" in col_name or "収納日" in col_name or (len(target_df.columns) > 8 and col_name == target_df.columns[8]):
                                 parsed_shuno = pd.to_datetime(target_df[col_name], errors='coerce')
                                 target_df[col_name] = parsed_shuno.dt.strftime("%Y/%m/%d").fillna(target_df[col_name])
 
