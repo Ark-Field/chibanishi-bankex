@@ -324,4 +324,259 @@ with tab2:
                         result_text = chiba_result_mapping.get(last_digit, "その他")
                         nyukin_amt = seikyu_amt if last_digit == "0" else 0
                         
-                        raw_col1
+                        raw_col10 = cols[10] if len(cols) > 10 else ""
+                        nyukin_val = raw_col10
+                        seiri_num = raw_col10.replace("-", "")[:6]
+                        
+                        row = {
+                            "銀行ID": bank_id, 
+                            "支店ID": branch_id,
+                            "普/当": acc_type, 
+                            "口座番号": acc_num,
+                            "ｺｳｻﾞﾒｲ": koza_mei, 
+                            "請求額": seikyu_amt, 
+                            "入金額": nyukin_amt, 
+                            "結果区分": result_text,
+                            "整理番号": seiri_num, 
+                            "入金番号": nyukin_val,
+                            "処理日時": proc_date_str,
+                            "入力日": today_str        
+                        }
+                        parsed.append(row)
+                    except Exception:
+                        continue
+            
+            if parsed:
+                df_parsed = pd.DataFrame(parsed)
+                st.success(f"✅ {len(df_parsed)} 件のデータを正常に変換しました！")
+                st.dataframe(df_parsed)
+                
+                csv = df_parsed.to_csv(index=False).encode('cp932', errors='ignore')
+                st.download_button(
+                    label="📥 処理結果をCSVとして保存",
+                    data=csv,
+                    file_name=f"log_{bank}_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                    mime="text/csv",
+                    key="tab2_dl"
+                )
+            else:
+                st.warning("⚠️ 条件に一致するデータ行（先頭が '2' の行）が見つかりませんでした。ファイルの形式をご確認ください。")
+                
+        except Exception as e:
+            st.error(f"❌ ファイルの処理中にエラーが発生しました: {e}")
+
+
+# =====================================================================
+# 🏪 タブ3：CNSコンビニ収納データコンバート（17列CSV）
+# =====================================================================
+with tab3:
+    st.subheader("🏪 CNS コンビニ収納データ 17列CSV変換")
+    st.markdown("17列構成のCSVファイルを読み込み、指定した各期限を設定してCNS指定ヘッダー名で出力します。")
+    
+    st.markdown("##### 1. お支払期限・バーコード取扱期限・ご請求内容の入力")
+    c3_col1, c3_col2, c3_col3 = st.columns(3)
+    with c3_col1:
+        pay_limit_val = st.date_input("お支払期限", value=None, format="YYYY/MM/DD", key="tab3_pay_limit")
+    with c3_col2:
+        barcode_limit_val = st.date_input("バーコード取扱期限", value=None, format="YYYY/MM/DD", key="tab3_barcode_limit")
+    with c3_col3:
+        billing_content_val = st.text_input("ご請求内容（一括入力）", value="2026年度年会費", max_chars=20, key="tab3_billing_content")
+        
+    st.markdown("##### 2. CSVファイルの読み込み")
+    uploaded_cns_csv = st.file_uploader("17列の元データCSVファイルを選択してください", type=["csv"], key="tab3_csv_uploader")
+    
+    target_headers = [
+        "顧客コード", "払込人名", "払込人名（カナ）", "郵便番号", "電話番号", 
+        "住所", "金額", "お支払期限", "バーコード取扱期限", "ご請求内容", 
+        "内訳１（項目）", "内訳１（金額）", "内訳２（項目）", "内訳２（金額）", 
+        "内訳３（項目）", "内訳３（金額）", "印紙有無"
+    ]
+    
+    if uploaded_cns_csv is not None:
+        try:
+            try:
+                df_tab3 = pd.read_csv(uploaded_cns_csv, header=None, skiprows=1)
+            except UnicodeDecodeError:
+                uploaded_cns_csv.seek(0)
+                df_tab3 = pd.read_csv(uploaded_cns_csv, header=None, skiprows=1, encoding="cp932")
+            
+            actual_cols = df_tab3.shape[1]
+            st.info(f"📁 読み込んだCSVの情報 - 列数: {actual_cols}列 / 行数: {df_tab3.shape[0]}行")
+            
+            if actual_cols != 17:
+                st.warning(f"⚠️ アップロードされたCSVは17列ではありません（現在: {actual_cols}列）。自動的に17列に補正します。")
+                if actual_cols < 17:
+                    for i in range(actual_cols, 17):
+                        df_tab3[i] = ""
+                elif actual_cols > 17:
+                    df_tab3 = df_tab3.iloc[:, :17]
+            
+            df_converted_cns = df_tab3.copy()
+            df_converted_cns.columns = target_headers
+            df_converted_cns["内訳１（金額）"] = df_converted_cns["金額"]
+            
+            if billing_content_val:
+                df_converted_cns["ご請求内容"] = billing_content_val
+            else:
+                df_converted_cns["ご請求内容"] = ""
+            
+            if pay_limit_val:
+                df_converted_cns["お支払期限"] = pay_limit_val.strftime("%Y%m%d")
+            if barcode_limit_val:
+                df_converted_cns["バーコード取扱期限"] = barcode_limit_val.strftime("%Y%m%d")
+                
+            st.markdown("##### 3. 変換データのプレビュー（先頭5行）")
+            st.dataframe(df_converted_cns.head(5))
+            
+            csv_buf_sjis = io.StringIO()
+            df_converted_cns.to_csv(csv_buf_sjis, index=False, encoding="cp932", lineterminator="\r\n")
+            csv_bytes_sjis = csv_buf_sjis.getvalue().encode("cp932", errors="replace")
+            
+            csv_buf_utf8 = io.StringIO()
+            df_converted_cns.to_csv(csv_buf_utf8, index=False, encoding="utf-8", lineterminator="\r\n")
+            csv_bytes_utf8 = csv_buf_utf8.getvalue().encode("utf-8")
+            
+            st.markdown("##### 4. 変換データのダウンロード")
+            c3_dl_col1, c3_dl_col2 = st.columns(2)
+            
+            with c3_dl_col1:
+                st.download_button(
+                    label="📥 CSVをダウンロード (Shift-JIS/cp932推奨)",
+                    data=csv_bytes_sjis, file_name="cns_converted_sjis.csv",
+                    mime="text/csv", key="tab3_dl_sjis"
+                )
+            with c3_dl_col2:
+                st.download_button(
+                    label="📥 CSVをダウンロード (UTF-8)",
+                    data=csv_bytes_utf8, file_name="cns_converted_utf8.csv",
+                    mime="text/csv", key="tab3_dl_utf8"
+                )
+                
+        except Exception as e:
+            st.error(f"❌ コンバート処理中にエラーが発生しました: {e}")
+
+
+# =====================================================================
+# 🔗 タブ4：マスタ自動紐づけ（顧客コード ⇔ 整理番号）＋ 日付フォーマット変換 ＋ 不明入金切り分け
+# =====================================================================
+with tab4:
+    st.subheader("🔗 マスタ自動紐づけ＆不明入金切り分け")
+    st.markdown("入金データの「顧客コード」（10桁等）とマスタの整理番号を**数値化して桁数の違いや0埋めを自動吸収**し、正しく突合・紐づけを行います。")
+    
+    col_t4_1, col_t4_2 = st.columns(2)
+    with col_t4_1:
+        st.markdown("##### 1. 入金データ（CSV）")
+        t4_nyukin_file = st.file_uploader("入金データファイルをアップロード", type=["csv"], key="tab4_nyukin_up")
+    with col_t4_2:
+        st.markdown("##### 2. マスタデータ（CSV / Excel）")
+        t4_master_file = st.file_uploader("マスタデータファイルをアップロード", type=["csv", "xlsx"], key="tab4_master_up")
+
+    if t4_nyukin_file and t4_master_file:
+        try:
+            try:
+                df_t4_n = pd.read_csv(t4_nyukin_file, encoding="cp932", dtype=str)
+            except UnicodeDecodeError:
+                t4_nyukin_file.seek(0)
+                df_t4_n = pd.read_csv(t4_nyukin_file, encoding="utf-8", dtype=str)
+
+            if t4_master_file.name.endswith(".xlsx"):
+                df_t4_m = pd.read_excel(t4_master_file, dtype=str)
+            else:
+                try:
+                    df_t4_m = pd.read_csv(t4_master_file, encoding="cp932", dtype=str)
+                except UnicodeDecodeError:
+                    t4_master_file.seek(0)
+                    df_t4_m = pd.read_csv(t4_master_file, encoding="utf-8", dtype=str)
+
+            df_t4_n = df_t4_n.apply(lambda x: x.str.strip() if x.dtype == "object" else x)
+            df_t4_m = df_t4_m.apply(lambda x: x.str.strip() if x.dtype == "object" else x)
+
+            if "顧客コード" not in df_t4_n.columns:
+                st.error("❌ 入金データ側に「顧客コード」列が見つかりません。")
+            elif "整理番号" not in df_t4_m.columns or "入金番号" not in df_t4_m.columns:
+                st.error("❌ マスタデータ側に「整理番号」または「入金番号」列が見つかりません。")
+            else:
+                st.success("✅ ファイルの読み込み・構造チェックが完了しました。")
+                
+                if st.button("⚡ 自動紐づけ＆日時変換・切り分けを実行", key="tab4_auto_exec"):
+                    df_t4_n = df_t4_n.copy()
+                    
+                    df_t4_n['tmp_key'] = (
+                        pd.to_numeric(df_t4_n['顧客コード'], errors='coerce')
+                        .fillna(0)
+                        .astype(int)
+                        .astype(str)
+                    )
+
+                    df_t4_m['tmp_key'] = (
+                        pd.to_numeric(df_t4_m['整理番号'], errors='coerce')
+                        .fillna(0)
+                        .astype(int)
+                        .astype(str)
+                    )
+
+                    master_dict = dict(zip(df_t4_m['tmp_key'], df_t4_m["入金番号"]))
+                    
+                    is_matched = df_t4_n['tmp_key'].isin(master_dict.keys())
+
+                    df_matched = df_t4_n[is_matched].copy()
+                    matched_col = df_matched['tmp_key'].map(master_dict)
+                    
+                    if "入金番号" in df_matched.columns:
+                        df_matched["入金番号"] = matched_col.fillna(df_matched["入金番号"])
+                    else:
+                        df_matched["入金番号"] = matched_col.fillna("")
+                    df_matched = df_matched.drop(columns=['tmp_key'])
+
+                    df_unknown = df_t4_n[~is_matched].copy()
+                    df_unknown["入金番号"] = ""
+                    df_unknown = df_unknown.drop(columns=['tmp_key'])
+
+                    for target_df in [df_matched, df_unknown]:
+                        if "処理日時" in target_df.columns:
+                            parsed_dates = pd.to_datetime(target_df["処理日時"], errors='coerce')
+                            target_df["処理日時"] = parsed_dates.dt.strftime("%Y/%m/%d").fillna(target_df["処理日時"])
+                        
+                        for col_name in target_df.columns:
+                            if "収納日付" in col_name or "収納日" in col_name or (len(target_df.columns) > 8 and col_name == target_df.columns[8]):
+                                parsed_shuno = pd.to_datetime(target_df[col_name], errors='coerce')
+                                target_df[col_name] = parsed_shuno.dt.strftime("%Y/%m/%d").fillna(target_df[col_name])
+
+                    yymmdd_str = datetime.now().strftime("%y%m%d")
+
+                    st.markdown("---")
+                    col_res1, col_res2 = st.columns(2)
+
+                    with col_res1:
+                        st.success(f"✅ 正常紐づけデータ: {len(df_matched)} 件")
+                        st.dataframe(df_matched.head(5))
+                        
+                        buf_matched = io.BytesIO()
+                        df_matched.to_csv(buf_matched, index=False, encoding="cp932", lineterminator="\r\n")
+                        st.download_button(
+                            label="📥 正常紐づけデータを保存 (CSV)",
+                            data=buf_matched.getvalue(),
+                            file_name=f"【入金完了データ{yymmdd_str}】.csv",
+                            mime="text/csv",
+                            key="tab4_success_dl"
+                        )
+
+                    with col_res2:
+                        if len(df_unknown) > 0:
+                            st.warning(f"⚠️ 不明入金（マスタなし）: {len(df_unknown)} 件")
+                        else:
+                            st.info(f"ℹ️ 不明入金（マスタなし）: 0 件（すべて正常に紐づきました！）")
+                        
+                        st.dataframe(df_unknown.head(5))
+                        
+                        buf_unknown = io.BytesIO()
+                        df_unknown.to_csv(buf_unknown, index=False, encoding="cp932", lineterminator="\r\n")
+                        st.download_button(
+                            label="📥 不明入金データを保存 (入金番号ブランク・CSV)",
+                            data=buf_unknown.getvalue(),
+                            file_name=f"【不明入金データ{yymmdd_str}】.csv",
+                            mime="text/csv",
+                            key="tab4_unknown_dl"
+                        )
+        except Exception as e:
+            st.error(f"❌ 処理中にエラーが発生しました: {e}")
